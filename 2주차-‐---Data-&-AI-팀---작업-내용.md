@@ -78,9 +78,9 @@ else:
 
     
 ## 3.물리적 변화율(Derivative) 피처 생성
-###3-2) 실행 목적
+### 3-1) 실행 목적
 **초당 전압 변화율(dv_dt)과 온도 변화율(dt_dt)** 파생 변수를 만들기 위함
-###3-2) 코드
+### 3-2) 코드
 ```python
 import numpy as np
 
@@ -282,4 +282,151 @@ print(f"입력 데이터 한 뭉치의 크기: {X_train_t[0].shape} (10초, 5개
 
 ### 5-3) 실행 결과  
 <img width="401" height="45" alt="스크린샷 2026-03-16 오후 4 45 59" src="https://github.com/user-attachments/assets/42f6cbe2-8c9b-40d3-9989-ae24c6f1facc" />
+
+
+
+
+## 6.LSTM 모델 설계
+### 6-1) 실행 목적
+시계열 데이터를 처리하기 위한 RNN 계열 모델 LSTM 의 구조를 설계하고 나중에 학습할 수 있도록 모델 객체를 만듦
+### 6-2) 코드
+```python
+import torch.nn as nn
+
+# 1. LSTM 모델 정의
+# 배터리 센서값은 단일 시점의 절대값보다 일정 구간 동안의 흐름이 위험 징후를 더 잘 보여주기에 LSTM 사용
+class BatteryAnomalyClassifier(nn.Module):
+    def __init__(self, input_dim, hidden_dim, num_layers):
+        super(BatteryAnomalyClassifier, self).__init__()
+        self.hidden_dim = hidden_dim
+        self.num_layers = num_layers
+        
+        # num_layer 를 통해 단순한 값 변화가 아닌 복합적인 시간 패턴까지 학습할 수 있도록 구성
+        self.lstm = nn.LSTM(input_dim, hidden_dim, num_layers, batch_first=True)
+        
+        # Fully Connected 레이어
+        # 마지막 타임스텝의 hidden_dim 을 받아 최종 예측값 1개로 변환
+        self.fc = nn.Linear(hidden_dim, 1)
+
+        # Linear(선형층)
+        # sigmoid 를 적용해서 최종 출력은 0 ~ 1 사이 값으로 해석하도록 함. (1에 가까울수록 이상현상)
+        self.sigmoid = nn.Sigmoid()
+
+    def forward(self, x):
+        # 각 시퀀스를 독립적으로 학습하기 위해 hidden state와 cell state 를 0으로 초기화
+        h0 = torch.zeros(self.num_layers, x.size(0), self.hidden_dim).to(x.device)
+        c0 = torch.zeros(self.num_layers, x.size(0), self.hidden_dim).to(x.device)
+        
+        # 입력 데이터를 LSTM 에 통과시켜 타임스텝의 출력 벡터를 얻는다.
+        out, _ = self.lstm(x, (h0, c0))
+        
+        # 마지막 타임스텝의 결과만 최종 분류에 사용
+        out = self.fc(out[:, -1, :])
+
+        # 위험한 상태일 가능성을 다시한번 확률로 변환
+        return self.sigmoid(out)
+
+# 하이퍼파라미터 설정
+INPUT_DIM = 5    # v_meas, i_meas, t_surf, dv_dt, dt_dt
+HIDDEN_DIM = 64 
+NUM_LAYERS = 2 
+DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+
+model = BatteryAnomalyClassifier(INPUT_DIM, HIDDEN_DIM, NUM_LAYERS).to(DEVICE)
+print(model)
+```
+### 6-3) 실행 결과
+<img width="867" height="91" alt="image" src="https://github.com/user-attachments/assets/3a2c115d-27fb-4691-beac-694bd35d00f5" />
+
+
+
+
+## 7.LSTM 모델 학습
+### 7-1) 실행 목적
+전처리 및 시퀀스화 과정을 거쳐 DataLoader 형태로 구성된 배터리 시계열 데이터를 LSTM 모델에 반복적으로 입력하고, 예측값과 실제 라벨의 오차를 기준으로 가중치를 갱신함으로써 위험 패턴을 학습시키기 위함
+### 7-2) 코드
+```python
+import torch.optim as optim
+
+# 손실 함수
+# 예측과 정답이 같을수록 loss 가 작아짐
+criterion = nn.BCELoss()
+
+# 최적화 도구 설정
+# loss 가 줄어들수록 모델의 가중치를 어떻게 바꿀지 결정
+# lr(학습률)은 한번 수정할 때 얼마나 크게 바꿀지를 정하는 값
+optimizer = optim.Adam(model.parameters(), lr=0.001)
+
+# 학습 루프
+NUM_EPOCHS = 5
+
+print(f"Using device: {DEVICE}")
+
+# 2. LSTM 모델 학습
+for epoch in range(NUM_EPOCHS):
+    model.train()
+    total_loss = 0
+    
+    # 앞서 DataLoader 에서 설정한대로 한번에 batch size 개수 만큼 train_loader 에서 꺼내줌 
+    for batch_X, batch_y in train_loader:
+        batch_X, batch_y = batch_X.to(DEVICE), batch_y.to(DEVICE)
+        
+        # 예측 및 오차 계산
+        # 위에서 정의했던 forward() 실행
+        outputs = model(batch_X)
+        loss = criterion(outputs, batch_y)
+        
+        # 가중치 업데이트
+        # PyTorch 는 gradient 가 자동으로 누적되기 때문에 새 batch 학습 전 0으로 리셋
+        optimizer.zero_grad()
+
+        #어느 가중치를 어느 방향으로 수정해야 loss 가 줄어드는지 계산
+        loss.backward()
+
+        # 계산한대로 실제 가중치 수정
+        optimizer.step()
+        
+        total_loss += loss.item()
+    
+    print(f"Epoch [{epoch+1}/{NUM_EPOCHS}], Avg Loss: {total_loss/len(train_loader):.4f}")
+
+print("\n✅ PyTorch LSTM 모델 학습 완료!")
+```
+### 7-3) 실행 결과
+<img width="896" height="144" alt="image" src="https://github.com/user-attachments/assets/097c9e55-890c-4917-8890-a0f063b167a6" />
+
+
+
+
+## 8.모델 성능 평가
+### 8-1) 실행 목적
+train_loader 의 배치들을 통해 학습된 LSTM 모델이 제대로 학습했는지 train_loader 의 배치들을 주입해보며 정확도를 평가하기 위함
+### 8-2) 코드
+```python
+# 3. 모델 성능 평가
+model.eval()
+correct = 0
+total = 0
+
+with torch.no_grad():
+    # 마찬가지로 한번에 test_loader 에서 batch size 개수 만큼 꺼내줌
+    # 다만 이번엔 test_loader 안에 있는 모든 배치를 끝까지 순회함 
+    for batch_X, batch_y in test_loader:
+        batch_X, batch_y = batch_X.to(DEVICE), batch_y.to(DEVICE)
+        outputs = model(batch_X)
+        
+        # 0.5보다 크면 위험(1)으로 분류
+        predicted = (outputs > 0.5).float()
+
+        # 사용된 배치 총 개수 더함
+        total += batch_y.size(0)
+
+        # 한번의 배치 중에 맞춘 개수 만큼 더함
+        correct += (predicted == batch_y).sum().item()
+
+# 맞춘 개수 / 전체 개수 로 정확도 구함
+print(f"✅ 테스트 데이터 정확도(Accuracy): {100 * correct / total:.2f}%")
+```
+### 8-3) 실행 결과
+<img width="581" height="22" alt="image" src="https://github.com/user-attachments/assets/37568a60-6af1-4f75-be91-6765721e0877" />
 
