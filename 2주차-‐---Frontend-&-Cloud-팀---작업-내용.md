@@ -1,168 +1,203 @@
-# 2주차 – 관제 대시보드 UI 레이아웃 설계
+# 📅 2주차 – Frontend & Cloud 팀 작업 내용
+
+## 1. WPF 기반 BMS 관제 테스트 애플리케이션 개발
+
+C# WPF 기반의 관제 테스트 애플리케이션을 개발하여 AWS IoT Core와의 MQTT 통신을 검증하였다.  
+해당 애플리케이션은 AWS IoT Core와 TLS 인증 기반 MQTT 연결을 수행하고, 배터리 텔레메트리 데이터 수신 및 제어 명령 발행 기능을 테스트하기 위한 목적이다.
+
+### 주요 기능
+
+- AWS IoT Core MQTT 연결
+- Telemetry Topic Subscribe
+- Command Topic Publish
+- 수신 메시지 로그 출력
+- JSON 기반 BMS 데이터 모델 파싱
+
+---
+
+# 2. BMS 데이터 모델 설계
+
+MQTT 메시지 송수신을 위해 BMS 데이터 구조를 C# 모델 클래스로 정의하였다.
+
+---
+
+## Telemetry 데이터 모델
+
+배터리 상태 및 센서 데이터를 수신하기 위한 모델이다.
+
+```json
+{
+  "device_id": "bms001",
+  "timestamp": 1710000000,
+  "data": {
+    "v_meas": 3.72,
+    "i_meas": 2.1,
+    "t_surf": 36.5,
+    "t_amb": 29.0
+  },
+  "features": {
+    "dv_dt": 0.02,
+    "dt_dt": 0.4
+  },
+  "status": {
+    "heater_pwm": 40,
+    "is_charging": true,
+    "is_fault": false
+  }
+}
+```
+
+### 데이터 항목
+
+| 필드 | 설명 |
+|-----|-----|
+| device_id | 장치 식별 ID |
+| timestamp | 데이터 생성 시간 |
+| v_meas | 배터리 전압 |
+| i_meas | 배터리 전류 |
+| t_surf | 배터리 표면 온도 |
+| t_amb | 주변 온도 |
+| dv_dt | 전압 변화율 |
+| dt_dt | 온도 변화율 |
+| heater_pwm | 발열 패드 제어 값 |
+| is_charging | 충전 상태 |
+| is_fault | Fault 상태 |
+
+---
+
+## Command 데이터 모델
+
+Dashboard에서 Edge Device로 제어 명령을 보내기 위한 모델이다.
+
+```json
+{
+  "command_id": "uuid",
+  "timestamp": 1710000000,
+  "action": "EMERGENCY_SHUTDOWN",
+  "parameters": {
+    "reason": "AI_FIRE_PREDICTION",
+    "probability": 0.92
+  }
+}
+```
+
+### 데이터 항목
+
+| 필드 | 설명 |
+|-----|-----|
+| command_id | 명령 고유 ID |
+| timestamp | 명령 생성 시간 |
+| action | 수행할 명령 |
+| reason | 명령 발생 이유 |
+| probability | AI 예측 확률 |
+
+---
+
+# 3. AWS IoT Core MQTT 통신 구현
+
+AWS IoT Core와 TLS 인증 기반 MQTT 통신을 구현하였다.
+
+## MQTT Topic 구조
+
+```
+bms/device/telemetry
+bms/device/command
+```
 
-## 1. 작업 목표
+| Topic | 역할 |
+|------|------|
+| bms/device/telemetry | Edge Device → Dashboard 데이터 전송 |
+| bms/device/command | Dashboard → Edge Device 제어 명령 |
 
-본 주차에서는 AI 기반 배터리 화재 예측 시스템의 관제 대시보드 UI 레이아웃을 설계하였다.
+---
 
-관제 대시보드는 배터리 상태를 실시간으로 모니터링하고 이상 징후를 시각적으로 표시하는 역할을 수행한다.
+# 4. 통신 흐름 구조
 
-본 단계에서는 실제 데이터 연동 이전에 UI 구조 설계 및 화면 레이아웃 구현을 우선적으로 진행하였다.
+## Telemetry 데이터 흐름
 
+```
+Edge Device
+      │
+      │ MQTT Publish
+      ▼
+AWS IoT Core
+      │
+      │ MQTT Subscribe
+      ▼
+WPF Dashboard
+```
 
+---
 
-## 2. 개발 환경
+## Command 제어 흐름
 
-관제 시스템 개발 환경은 다음과 같다.
+```
+WPF Dashboard
+      │
+      │ MQTT Publish
+      ▼
+AWS IoT Core
+      │
+      │ MQTT Subscribe
+      ▼
+Edge Device
+```
 
-- Language : C#
-- Framework : WPF
-- Chart Library : LiveCharts
-- IDE : Visual Studio
-- Communication : MQTT (추후 연동 예정)
+---
 
-WPF 기반 UI를 사용하여 실시간 데이터 시각화 및 관제 화면 구현을 목표로 한다.
+# 5. AWS IoT Core 연결 테스트
 
+WPF 테스트 애플리케이션을 통해 AWS IoT Core와의 MQTT 연결 및 메시지 발행 테스트를 수행하였다.
 
+## 테스트 로그
 
-## 3. 관제 대시보드 설계 목표
+```
+AWS IoT 연결 시작
+MQTT 연결 성공
+구독 완료: bms/device/telemetry
+텔레메트리 토픽 구독 완료
+발행 완료: bms/device/command
+명령 전송 완료
+```
 
-관제 대시보드는 다음과 같은 목표를 기반으로 설계하였다.
+## 테스트 명령 메시지 예시
 
-- 배터리 상태를 직관적으로 확인 가능
-- 이상 발생 시 즉시 인지 가능
-- 실시간 데이터 변화 그래프로 시각화
-- 시스템 상태 및 로그 모니터링 가능
+```json
+{
+ "command_id":"47453031-b1d6-4cda-91e8-c185f78e685",
+ "timestamp":1773654058,
+ "action":"EMERGENCY_SHUTDOWN",
+ "parameters":{
+   "reason":"test from dashboard",
+   "probability":0.5
+ }
+}
+```
 
+이를 통해 Dashboard에서 AWS IoT Core로 MQTT Publish가 정상적으로 수행됨을 확인하였다.
 
+---
 
-## 4. UI 레이아웃 구조
+# 6. 현재 구현 완료 기능
 
-관제 대시보드는 다음과 같은 영역으로 구성하였다.
+현재까지 다음 기능이 구현 및 검증되었다.
 
-<img src="https://github.com/user-attachments/assets/83c263bd-c793-4d6b-b5f4-3e7ed652e0b2" width="800">
+- AWS IoT Core TLS 인증 연결
+- MQTT Client 구현
+- Telemetry Topic Subscribe
+- Command Topic Publish
+- JSON 기반 데이터 모델 파싱
 
-Battery Status Panel
+---
 
-Temperature / Voltage / Current / SOC 표시
+# 7. 향후 개발 계획
 
-Real-Time Monitoring Graph
+다음 단계에서는 관제 Dashboard 기능을 확장할 예정이다.
 
-Temperature Chart
-Voltage Chart
-Current Chart
+- 실시간 배터리 데이터 시각화 (전압, 전류, 온도 그래프)
+- 배터리 상태 SOC 표시
+- Fault 상태 알림 UI
+- AI 화재 예측 결과 표시
+- 긴급 차단(Emergency Shutdown) UI 구현
 
-Feature Indicator
-
-dT/dt
-dV/dt
-
-Event Log Panel
-
-시스템 이벤트 로그 표시
-
-
-각 영역은 배터리 상태 모니터링과 이상 감지를 직관적으로 확인할 수 있도록 구성하였다.
-
-
-
-## 5. UI 구성 요소
-
-### 1. Battery Status Panel
-
-배터리의 핵심 상태 정보를 표시한다.
-
-표시 데이터
-
-- Temperature
-- Voltage
-- Current
-- SOC
-- Charging Status
-
-이 영역은 실시간 배터리 상태를 직관적으로 확인하는 역할을 수행한다.
-
-
-
-### 2. Real-Time Monitoring Graph
-
-배터리 상태 변화를 시각적으로 분석하기 위한 그래프 영역이다.
-
-그래프 종류
-
-- Temperature Graph
-- Voltage Graph
-- Current Graph
-
-LiveCharts 라이브러리를 활용하여 실시간 데이터 시각화를 구현한다.
-
-
-
-### 3. Feature Indicator
-
-AI 모델에서 사용하는 핵심 지표를 표시한다.
-
-표시 데이터
-
-- dT/dt (온도 변화율)
-- dV/dt (전압 변화율)
-
-이 값들은 배터리 이상 징후 탐지의 핵심 Feature로 활용된다.
-
-
-
-### 4. Event Log
-
-시스템에서 발생하는 이벤트를 기록하는 영역이다.
-
-예시
-
-- Sensor Update
-- Temperature Warning
-- Voltage Abnormal
-- System Shutdown
-
-이를 통해 시스템 동작 기록을 확인할 수 있다.
-
-
-
-## 6. UI 디자인 방향
-
-관제 시스템 특성을 고려하여 다음과 같은 디자인 방향을 적용하였다.
-
-Dark Theme UI 적용
-
-관제 시스템은 장시간 모니터링 환경이기 때문에 눈의 피로도를 줄이기 위해 다크 테마 기반 UI를 적용하였다.
-
-Card 기반 레이아웃
-
-각 기능을 Card 형태로 구성하여 정보 가독성을 향상시켰다.
-
-데이터 중심 UI
-
-그래프와 상태 정보를 중심으로 구성하여 실시간 데이터 확인이 용이하도록 설계하였다.
-
-
-
-## 7. 향후 구현 계획
-
-다음 단계에서는 UI와 실제 시스템 데이터를 연동할 예정이다.
-
-예정 작업
-
-- MQTT 데이터 Subscribe 구현
-- Edge Device 센서 데이터 수신
-- 실시간 그래프 업데이트
-- AI 위험도 표시 UI 추가
-- Emergency Shutdown 기능 구현
-
-
-
-## 8. 2주차 작업 결과
-
-2주차 작업을 통해 다음 결과를 도출하였다.
-
-- 관제 대시보드 UI 레이아웃 설계
-- 주요 UI 구성 요소 정의
-- WPF 기반 기본 UI 구조 구현
-- 실시간 그래프 영역 설계
-- 이벤트 로그 영역 설계
+---
