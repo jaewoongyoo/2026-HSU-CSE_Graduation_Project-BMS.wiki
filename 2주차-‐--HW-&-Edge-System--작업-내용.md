@@ -58,7 +58,7 @@
 [<img width="120" height="120" alt="image" src="https://github.com/user-attachments/assets/ac04d947-3bf8-499f-b15b-7c67c4faf881" />](https://www.coupang.com/vp/products/2278923797?vendorItemId=73891627254&sourceType=CART)
 
 
-- 퓨즈
+- 퓨즈 및 퓨즈 홀더
 
 [<img width="120" height="120" alt="image" src="https://github.com/user-attachments/assets/d26f3462-9ee8-4b87-9022-8695b46f13d2" />](https://www.coupang.com/vp/products/9268075150?vendorItemId=94351056241&sourceType=CART)
 
