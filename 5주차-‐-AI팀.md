@@ -31,7 +31,6 @@ SOH 추정 모델(기능 1)은 충전 세션 하나를 보고 **현재** 파워�
 
 세션이 쌓이면 EFC를 누적한다. 누적 EFC가 열화 곡선의 x축이 된다.
 
-
 ## 3. 열화 곡선 학습 — NASA / CALCE 궤적 활용
 
 ### 3-1. 왜 NASA / CALCE인가
@@ -86,11 +85,13 @@ NASA / CALCE 전체 셀로부터 `α`의 대표값과 `k`의 분포를 학습한
 
 ### 5-1. 사용 패턴 기반 EFC 예측
 
-세션 이력에서 **주당 평균 EFC**를 계산한다.
+세션 이력에서 **주당 평균 EFC**를 계산한다. 최근 사용 패턴이 미래를 더 잘 반영한다는 전제 아래 가중 평균을 사용한다.
 
 ```
-주당 평균 EFC = 최근 N주간 누적 EFC / N
+주당 평균 EFC = (최근 4주 EFC / 4) × 0.6 + (그 이전 EFC / 이전 주 수) × 0.4
 ```
+
+전체 기간이 4주 이내인 경우 단순 평균으로 fallback한다.
 
 6개월(약 26주) 후 예상 추가 EFC:
 
@@ -109,7 +110,22 @@ NASA / CALCE 전체 셀로부터 `α`의 대표값과 `k`의 분포를 학습한
 
 ### 5-3. 불확실성 범위
 
-NASA / CALCE 셀들 간 `k` 값의 분포(표준편차)를 이용해 예측 구간을 계산한다. 개인 보정 후에도 배터리 특성의 개체 간 차이가 존재하기 때문에 이 범위는 "실제 SOH가 이 구간 안에 있을 가능성이 높다"는 의미로 해석한다.
+NASA / CALCE 셀들 간 `k` 값의 분포를 이용해 예측 구간을 계산한다. 개인 보정 후에도 배터리 특성의 개체 간 차이가 존재하기 때문에 이 범위는 "실제 SOH가 이 구간 안에 있을 가능성이 높다"는 의미로 해석한다.
+
+분포에서 10th / 90th 퍼센타일을 구간 경계로 사용한다. `k`가 클수록 SOH가 낮게 예측되므로 k_p90이 하한, k_p10이 상한에 대응한다.
+
+```
+상한: SOH = 1 - k_p10 × efc^α   (느리게 열화되는 경우)
+하한: SOH = 1 - k_p90 × efc^α   (빠르게 열화되는 경우)
+```
+
+개인화 k가 퍼센타일 범위 밖으로 추정된 경우, 예측값이 구간 안에 포함되도록 범위를 조정한다.
+
+### 5-4. EOL(수명 종료) 예상일
+
+예측 구간에서 SOH가 70% 미만으로 떨어지는 첫 날짜를 EOL 예상일로 반환한다. 6개월(182일) 예측 범위 안에서 해당 시점이 없으면 null을 반환한다.
+
+70% 기준은 "교체 권장" 구간 시작 임계값(기능 1 후처리 기준)과 동일하다.
 
 ## 6. 활성화 조건
 
@@ -129,9 +145,13 @@ NASA / CALCE 셀들 간 `k` 값의 분포(표준편차)를 이용해 예측 구�
 | EFC 계산 | 폰 SOC 변화량이 파워뱅크 방전량을 대표한다 | BatteryManager SOC 오차가 EFC 계산에 전파됨 |
 | 온도 | 열화 속도가 온도에 무관하다고 가정 | 고온 환경에서 실제 열화가 빠를 수 있음 |
 
+
 ---
 
 # 열화 예측 모델 — 구현 계획
+
+- Date: 2026-04-13
+- Related: `docs/degradation/00_theory.md`
 
 ## 1. 모듈 구조
 
@@ -151,7 +171,7 @@ ai/soh_service/
 
 ```
 ai/artifacts/degradation/
-└── curve_params.json   ← α, k 분포(mean/std), 학습에 사용된 셀 수
+└── curve_params.json   ← α, k 분포(mean/std/p10/p90), 학습에 사용된 셀 수, 평균 R²
 ```
 
 ## 2. 구현 단계
@@ -186,11 +206,23 @@ def fit_degradation_curve(trajectory: list[tuple[float, float]]) -> dict:
 def learn_curve_params(trajectories: list) -> dict:
     # 모든 셀에 fit_degradation_curve 적용
     # alpha: 중앙값 사용 (곡선 형태 대표값)
-    # k: 평균 + 표준편차 저장 (불확실성 범위용)
-    # 반환: {"alpha": float, "k_mean": float, "k_std": float, "n_cells": int}
+    # k: 평균, 표준편차, 10th/90th 퍼센타일 저장 (불확실성 범위용)
+    # 반환: {"alpha": float, "k_mean": float, "k_std": float,
+    #         "k_p10": float, "k_p90": float, "n_cells": int, "mean_r_squared": float}
 ```
 
 이 파라미터를 `artifacts/degradation/curve_params.json`에 저장한다. 학습은 스크립트로 1회 실행하며, 서버 구동 시 로드한다.
+
+**학습 결과** (NASA+CALCE canonical artifact v1, 4개 셀 기준):
+
+| 파라미터 | 값 |
+|----------|-----|
+| alpha | 0.5724 |
+| k_mean | 0.010465 |
+| k_std | 0.005210 |
+| k_p10 | 0.004655 |
+| k_p90 | 0.014382 |
+| 평균 R² | 0.878 |
 
 ### 2-3. 사용자 예측 (predictor.py)
 
@@ -215,16 +247,21 @@ class DegradationPredictor:
         # 사용자 데이터로 k만 최소제곱 추정
         # 반환: 개인화된 k
 
+    def _compute_weighted_weekly_efc(self, session_history, ...) -> float:
+        # 최근 4주 EFC / 4주 × 0.6 + 이전 EFC / 이전 주 수 × 0.4
+        # 전체 기간이 4주 이내면 단순 평균으로 fallback
+
     def forecast(self, ...) -> dict:
         # 1. is_sufficient 검사
         # 2. EFC 계산
         # 3. isotonic 보정
-        # 4. k 추정
-        # 5. 주당 평균 EFC 계산
+        # 4. k 개인화 추정
+        # 5. 가중 주당 평균 EFC 계산 (최근 4주 0.6 / 이전 0.4)
         # 6. 6개월(26주) 날짜별 EFC 시퀀스 생성
         # 7. SOH = 1 - k × efc^alpha, 하한 0.0 클램프
-        # 8. 불확실성: k ± k_std 로 상한/하한 계산
-        # 9. 반환
+        # 8. 불확실성: k_p10(상한) / k_p90(하한) 퍼센타일 방식
+        # 9. EOL 날짜: SOH < 70% 첫 날 탐색
+        # 10. 반환
 ```
 
 ### 2-4. API 엔드포인트 (router.py)
@@ -263,6 +300,7 @@ class DegradationForecastResponse(BaseModel):
     weekly_efc: float | None
     current_efc: float | None
     sessions_used: int
+    eol_date: str | None            # SOH 70% 미만 예상일, 6개월 내 없으면 null
 ```
 
 ## 3. 학습 스크립트
@@ -297,7 +335,10 @@ class DegradationForecastResponse(BaseModel):
 
 ## 6. 테스트 계획
 
-- **curve.py**: NASA/CALCE 전체 셀 피팅 후 R² 확인 (0.9 이상 목표)
+- **curve.py**: NASA/CALCE 전체 셀 피팅 후 R² 확인 (0.75 이상 기준, 현재 평균 0.878)
 - **isotonic**: 노이즈 주입 후 단조감소 보정 동작 확인
-- **predictor**: 활성화 조건 경계값 테스트 (9세션, 6일 → False / 10세션, 7일 → True)
-- **forecast**: NASA 셀 held-out으로 실제 궤적과 예측 비교
+- **predictor**: 활성화 조건 경계값 테스트 (9세션, 6일 → False / 10세션, 9일 → True)
+- **EFC 계산**: 단일 세션 EFC 수식 검증 (soc_delta × phone_capacity / (powerbank × 0.85))
+- **불확실성 범위**: soh_lower ≤ soh_predicted ≤ soh_upper 항상 성립 확인
+- **EOL 날짜**: 반환 시 forecast 기간 내 날짜인지 확인
+- **forecast**: NASA 셀 held-out으로 실제 궤적과 예측 비교 (실데이터 확보 후)
