@@ -261,8 +261,6 @@ Base URL: `/soh`
 | `/soh/predict/multi` | POST | 다중 세션 누적 SOH 추론 |
 | `/soh/health` | GET | 모델 로드 상태 확인 |
 
-스키마 상세는 `docs/API_SCHEMA.md` 참조.
-
 ---
 
 ## 후처리 — SOH → 앱 표시값
@@ -310,4 +308,3 @@ condition              = "우수" / "양호" / "주의" / "교체 권장"
 | shadow evaluation | 미진행 | 실제 파워뱅크 충전 데이터로 lab 학습 모델의 실전 오차 정량 측정 필요 |
 | confidence score | 미구현 | multi-session 안정화 이후 예측 불확실성 정량화 고려 |
 | temperature 결측 영향 | 미검증 | temperature_mask=0 비율 높을 때 MAE 변화 분석 미실시 |
-| 온도 데이터 DB 미저장 | 백엔드가 온도를 DB에 저장하지 않아 AI에 항상 null로 전달 | 백엔드 팀 수정 필요 |
